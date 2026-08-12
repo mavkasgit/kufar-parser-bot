@@ -617,11 +617,12 @@ export class BotHandler {
     }
   }
 
-  async sendNotification(telegramId: number, ad: Ad): Promise<void> {
+  async sendNotification(telegramId: number, ad: Ad): Promise<boolean> {
     try {
       const formatted = await this.adPresenter.format(ad);
       const withHeader = { ...formatted, text: `📢 Новое объявление!\n\n${formatted.text}` };
       await this.telegramSender.send(telegramId, withHeader);
+      return true;
     } catch (error: any) {
       if (error.response?.statusCode === 403) {
         logger.warn('User blocked bot', { telegramId });
@@ -632,6 +633,7 @@ export class BotHandler {
           error: error.message
         });
       }
+      return false;
     }
   }
 

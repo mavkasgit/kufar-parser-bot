@@ -110,51 +110,59 @@ export class ParserScheduler {
         newAds: newAds.length 
       });
 
-      // Send notifications for new ads (max 5 per cycle to avoid spam)
-      if (newAds.length > 0) {
-        logger.info('Attempting to send notifications', { 
-          linkId: link.id, 
+      // Отправляем ВСЕ неотправленные объявления: свежедобавленные + перенесённые
+      // с прошлых циклов (после падения/выключения). Лимита нет — главное ничего не потерять.
+      const unnotified = await this.db.getUnnotifiedAdsForLink(link.id);
+
+      if (unnotified.length > 0) {
+        logger.info('Attempting to send notifications', {
+          linkId: link.id,
           userId: link.user_id,
-          newAdsCount: newAds.length 
+          unnotifiedCount: unnotified.length,
         });
-        
+
         const user = await this.db.getUserById(link.user_id);
         if (!user) {
           logger.error('User not found for link', { linkId: link.id, userId: link.user_id });
           return;
         }
-        
-        logger.info('User found, sending notifications', { 
-          userId: user.id, 
-          telegramId: user.telegram_id 
+
+        logger.info('User found, sending notifications', {
+          userId: user.id,
+          telegramId: user.telegram_id,
         });
-        
-        // Берем 5 самых свежих объявлений (новые сверху)
-        const adsToNotify = NewAdSelector.pick(newAds, 5);
-        
+
+        // Свежие сверху, отправляем всё без ограничения
+        const adsToNotify = NewAdSelector.pick(unnotified, unnotified.length);
+
         for (const ad of adsToNotify) {
           try {
-            logger.info('Sending notification for ad', { 
-              adId: ad.id, 
-              telegramId: user.telegram_id 
+            logger.info('Sending notification for ad', {
+              adId: ad.id,
+              telegramId: user.telegram_id,
             });
-            await this.bot.sendNotification(user.telegram_id, ad);
+            const sent = await this.bot.sendNotification(user.telegram_id, ad);
+            if (sent && ad.id) {
+              await this.db.markAdNotified(ad.id);
+            } else {
+              logger.warn('Notification not sent, will retry next cycle', { adId: ad.id });
+            }
             // Delay between notifications to prevent message merging
             await this.sleep(3000);
           } catch (error: any) {
-            logger.error('Failed to send notification', { 
-              linkId: link.id, 
-              adId: ad.id, 
+            logger.error('Failed to send notification', {
+              linkId: link.id,
+              adId: ad.id,
               error: error.message,
-              stack: error.stack
+              stack: error.stack,
             });
           }
         }
-        
-        logger.info('New ads found and notified', { 
-          linkId: link.id, 
-          totalNew: newAds.length,
-          notified: adsToNotify.length 
+
+        logger.info('Notifications processing finished', {
+          linkId: link.id,
+          unnotified: unnotified.length,
+          notified: adsToNotify.length,
         });
       }
     } catch (error: any) {

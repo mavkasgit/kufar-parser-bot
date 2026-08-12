@@ -177,4 +177,19 @@ export class DatabaseService {
     );
     return result.rows.length === 0;
   }
+
+  async getUnnotifiedAdsForLink(linkId: number): Promise<Ad[]> {
+    const result = await this.pool.query<Ad>(
+      'SELECT * FROM ads WHERE link_id = $1 AND notified_at IS NULL ORDER BY created_at ASC',
+      [linkId]
+    );
+    return result.rows;
+  }
+
+  async markAdNotified(adId: number): Promise<void> {
+    await this.pool.query(
+      'UPDATE ads SET notified_at = NOW() WHERE id = $1',
+      [adId]
+    );
+  }
 }

@@ -48,3 +48,14 @@ ALTER TABLE ads ADD COLUMN IF NOT EXISTS location TEXT;
 ALTER TABLE ads ADD COLUMN IF NOT EXISTS address TEXT;
 ALTER TABLE ads ADD COLUMN IF NOT EXISTS published_at TIMESTAMP;
 ALTER TABLE ads ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP;
+
+-- Гарантия доставки: notified_at NULL означает "объявление найдено, но уведомление не отправлено".
+-- Бэкафилл существующих строк делаем только при ПЕРВОМ добавлении колонки,
+-- чтобы при последующих перезапусках не затирать по-настоящему неотправленные объявления.
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'ads' AND column_name = 'notified_at') THEN
+    ALTER TABLE ads ADD COLUMN notified_at TIMESTAMP;
+    UPDATE ads SET notified_at = NOW() WHERE notified_at IS NULL;
+  END IF;
+END $$;

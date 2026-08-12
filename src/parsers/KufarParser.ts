@@ -12,12 +12,12 @@ import { AxiosInstance } from 'axios';
 const CATEGORY_MAP: Record<string, string> = {
   // Недвижимость
   'kvartiru': '1010',
-  'komnatu': '1030',
+  'komnatu': '1040',
   'dom': '1020',
   'dachu': '1020',
-  'uchastok': '1050',
-  'kommercheskaya': '1060',
-  'garazh': '1040',
+  'uchastok': '1080',
+  'kommercheskaya': '1050',
+  'garazh': '1030',
   
   // Транспорт
   'avtomobili': '2010',
