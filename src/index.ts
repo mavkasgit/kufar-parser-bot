@@ -35,6 +35,12 @@ async function main() {
   const scheduler = new ParserScheduler(db, bot);
   scheduler.start();
 
+  // Start Telegram long polling
+  bot.start().catch((error) => {
+    logger.error('Telegram polling failed', { error: error.message });
+    process.exit(1);
+  });
+
   // Graceful shutdown
   const shutdown = async () => {
     logger.info('Shutting down...');

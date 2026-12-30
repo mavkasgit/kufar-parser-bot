@@ -1,4 +1,4 @@
-import * as cheerio from 'cheerio';
+import { parse } from 'node-html-parser';
 import { BaseParser } from './BaseParser';
 import { Ad } from '../types';
 import { logger } from '../utils/logger';
@@ -17,19 +17,18 @@ export class OnlinerParser extends BaseParser {
       
       // Regular baraholka/ab parsing
       const html = await this.fetchWithRetry(url);
-      const $ = cheerio.load(html);
+      const root = parse(html);
       const ads: Ad[] = [];
 
       // Baraholka parsing
-      $('.classified__item, .vehicle-item').each((_: number, element: any) => {
-        const $el = $(element);
-        const link = $el.find('a.classified__link, a.vehicle-item__link').first();
-        const title = link.find('.classified__title, .vehicle-item__title').text().trim();
-        const priceEl = $el.find('.classified__price, .vehicle-item__price');
-        const price = priceEl.text().trim();
-        const imgEl = $el.find('img.classified__image, img.vehicle-item__image').first();
-        const imageUrl = imgEl.attr('src') || imgEl.attr('data-src') || null;
-        const adUrl = link.attr('href');
+      root.querySelectorAll('.classified__item, .vehicle-item').forEach((el) => {
+        const link = el.querySelector('a.classified__link, a.vehicle-item__link');
+        const title = link?.querySelector('.classified__title, .vehicle-item__title')?.text.trim() || '';
+        const priceEl = el.querySelector('.classified__price, .vehicle-item__price');
+        const price = priceEl?.text.trim() || '';
+        const imgEl = el.querySelector('img.classified__image, img.vehicle-item__image');
+        const imageUrl = imgEl?.getAttribute('src') || imgEl?.getAttribute('data-src') || null;
+        const adUrl = link?.getAttribute('href');
 
         if (title && adUrl) {
           const fullUrl = adUrl.startsWith('http') ? adUrl : `https://baraholka.onliner.by${adUrl}`;

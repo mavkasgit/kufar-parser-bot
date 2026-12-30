@@ -1,4 +1,4 @@
-import * as cron from 'node-cron';
+import type { ScheduledTask } from 'node-cron';
 import { DatabaseService } from '../database/DatabaseService';
 import { ParserFactory } from '../parsers/ParserFactory';
 import { BotHandler } from '../bot/BotHandler';
@@ -8,7 +8,7 @@ import { logger } from '../utils/logger';
 export class ParserScheduler {
   private db: DatabaseService;
   private bot: BotHandler;
-  private task: cron.ScheduledTask | null = null;
+  private task: ScheduledTask | null = null;
   private intervalId: NodeJS.Timeout | null = null;
   private isRunning: boolean = false;
   private intervalMs: number;

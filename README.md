@@ -17,7 +17,7 @@ KufarEnjoyer_bot предоставляет простой способ полу
 
 ## Технологии
 
-- Node.js 20+ / TypeScript
+- Node.js 24+ / TypeScript
 - Telegram Bot API (node-telegram-bot-api)
 - PostgreSQL 16
 - Docker & Docker Compose

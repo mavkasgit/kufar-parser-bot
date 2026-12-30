@@ -2,7 +2,7 @@ import { BaseParser } from './BaseParser';
 import { Ad } from '../types';
 import { logger } from '../utils/logger';
 import { AxiosInstance } from 'axios';
-import * as cheerio from 'cheerio';
+import { parse } from 'node-html-parser';
 
 export class AvParser extends BaseParser {
   platform = 'av' as const;
@@ -15,8 +15,8 @@ export class AvParser extends BaseParser {
     logger.info('AV.by parsing started', { url });
     try {
       const html = await this.fetchWithRetry(url);
-      const $ = cheerio.load(html);
-      const nextData = $('#__NEXT_DATA__').html();
+      const root = parse(html);
+      const nextData = root.querySelector('#__NEXT_DATA__')?.innerHTML;
 
       if (!nextData) {
         logger.warn('Could not find __NEXT_DATA__ on av.by page', { url });

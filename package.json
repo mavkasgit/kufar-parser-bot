@@ -21,22 +21,28 @@
   "author": "",
   "license": "MIT",
   "dependencies": {
-    "axios": "^1.7.9",
-    "cheerio": "^1.0.0",
-    "dotenv": "^16.4.7",
-    "node-cron": "^3.0.3",
-    "node-telegram-bot-api": "^0.66.0",
-    "pg": "^8.13.1"
+    "axios": "^1.23.0",
+    "dotenv": "^18.0.10",
+    "node-cron": "^4.7.0",
+    "node-html-parser": "^9.1.0",
+    "node-telegram-bot-api": "^2.5.1",
+    "pg": "^8.23.1"
   },
   "devDependencies": {
     "@types/jest": "^30.0.0",
-    "@types/node": "^22.10.2",
-    "@types/node-cron": "^3.0.11",
-    "@types/node-telegram-bot-api": "^0.64.7",
-    "@types/pg": "^8.11.10",
-    "jest": "^30.2.0",
-    "ts-jest": "^29.4.5",
+    "@types/node": "^26.6.12",
+    "@types/pg": "^8.23.1",
+    "jest": "^30.5.2",
+    "ts-jest": "^29.4.16",
     "ts-node": "^10.9.2",
-    "typescript": "^5.7.2"
+    "typescript": "^5.9.3"
+  },
+  "overrides": {
+    "css-select": "7.0.0",
+    "css-what": "8.1.0",
+    "domutils": "4.1.2",
+    "domhandler": "6.0.1",
+    "glob": "15.0.20",
+    "minimatch": "11.0.31"
   }
 }

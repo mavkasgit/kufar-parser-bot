@@ -1,31 +1,31 @@
-import TelegramBot from 'node-telegram-bot-api';
+import { Bot, InputMediaPhoto } from 'node-telegram-bot-api';
 import { FormattedAd } from './AdPresenter';
 import { logger } from '../utils/logger';
 
 export class TelegramSender {
-  private bot: TelegramBot;
+  private bot: Bot;
 
-  constructor(bot: TelegramBot) {
+  constructor(bot: Bot) {
     this.bot = bot;
   }
 
   async send(chatId: number, ad: FormattedAd): Promise<void> {
-    await this.bot.sendMessage(chatId, ad.text);
+    await this.bot.api.sendMessage({ chat_id: chatId, text: ad.text });
 
     if (ad.media.length > 0) {
       try {
         if (ad.media.length === 1) {
-          await this.bot.sendPhoto(chatId, ad.media[0]);
+          await this.bot.api.sendPhoto({ chat_id: chatId, photo: ad.media[0] });
         } else {
-          const inputMedia: TelegramBot.InputMediaPhoto[] = ad.media.map(url => ({ type: 'photo', media: url }));
+          const inputMedia: InputMediaPhoto[] = ad.media.map(url => ({ type: 'photo', media: url }));
           try {
-            await this.bot.sendMediaGroup(chatId, inputMedia);
+            await this.bot.api.sendMediaGroup({ chat_id: chatId, media: inputMedia });
           } catch (error: any) {
             logger.warn('Failed to send media group, falling back to single photo', {
               error: error.message,
               count: ad.media.length,
             });
-            await this.bot.sendPhoto(chatId, ad.media[0]);
+            await this.bot.api.sendPhoto({ chat_id: chatId, photo: ad.media[0] });
           }
         }
       } catch (error: any) {
@@ -35,13 +35,13 @@ export class TelegramSender {
 
     if (ad.location) {
       try {
-        await this.bot.sendVenue(
-          chatId,
-          ad.location.lat,
-          ad.location.lon,
-          ad.location.title,
-          ad.location.address
-        );
+        await this.bot.api.sendVenue({
+          chat_id: chatId,
+          latitude: ad.location.lat,
+          longitude: ad.location.lon,
+          title: ad.location.title,
+          address: ad.location.address,
+        });
       } catch (error: any) {
         logger.warn('Failed to send venue', { error: error.message });
       }

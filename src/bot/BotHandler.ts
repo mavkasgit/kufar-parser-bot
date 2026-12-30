@@ -1,4 +1,4 @@
-import TelegramBot, { Message, CallbackQuery } from 'node-telegram-bot-api';
+import { Bot } from 'node-telegram-bot-api';
 import { DatabaseService } from '../database/DatabaseService';
 import { RateLimiter } from '../utils/rateLimiter';
 import { ParserFactory } from '../parsers/ParserFactory';
@@ -14,7 +14,7 @@ import { mapError } from '../utils/errorMapper';
 import { LinkAcceptance } from '../utils/linkAcceptance';
 
 export class BotHandler {
-  private bot: TelegramBot;
+  private bot: Bot;
   private db: DatabaseService;
   private rateLimiter: RateLimiter;
   private userStates: Map<number, string> = new Map();
@@ -24,7 +24,7 @@ export class BotHandler {
   private pendingLinks: Map<number, string> = new Map(); // userId -> URL для подтверждения
 
   constructor(token: string, db: DatabaseService) {
-    this.bot = new TelegramBot(token, { polling: true });
+    this.bot = new Bot(token);
     this.db = db;
     this.rateLimiter = new RateLimiter(10, 60000);
 
@@ -58,15 +58,28 @@ export class BotHandler {
     };
   }
 
+  private async sendMessage(
+    chatId: number,
+    text: string,
+    options?: Record<string, unknown>
+  ): Promise<void> {
+    await this.bot.api.sendMessage({
+      chat_id: chatId,
+      text,
+      ...(options ?? {}),
+    } as any);
+  }
+
   private setupHandlers(): void {
-    this.bot.on('message', async (msg: Message) => {
-      if (!msg.from || !msg.text) return;
+    this.bot.on('message', async (ctx) => {
+      const msg = ctx.message;
+      if (!msg || !msg.from || !msg.text) return;
 
       const chatId = msg.chat.id;
       const userId = msg.from.id;
 
       if (!this.rateLimiter.isAllowed(userId)) {
-        await this.bot.sendMessage(chatId, '⚠️ Слишком много запросов. Подождите минуту.');
+        await this.sendMessage(chatId, '⚠️ Слишком много запросов. Подождите минуту.');
         return;
       }
 
@@ -86,19 +99,23 @@ export class BotHandler {
       }
     });
 
-    this.bot.on('callback_query', async (query: CallbackQuery) => {
-      if (!query.message || !query.from) return;
+    this.bot.on('callback_query', async (ctx) => {
+      const query = ctx.callbackQuery;
+      if (!query || !query.message || !query.from) return;
 
       const chatId = query.message.chat.id;
       const userId = query.from.id;
       const data = query.data;
 
       if (!this.rateLimiter.isAllowed(userId)) {
-        await this.bot.answerCallbackQuery(query.id, { text: 'Слишком много запросов' });
+        await this.bot.api.answerCallbackQuery({
+          callback_query_id: query.id,
+          text: 'Слишком много запросов',
+        });
         return;
       }
 
-      await this.bot.answerCallbackQuery(query.id);
+      await this.bot.api.answerCallbackQuery({ callback_query_id: query.id });
 
       if (data === 'add_link') {
         await this.handleAddLinkButton(chatId, userId);
@@ -123,8 +140,9 @@ export class BotHandler {
       }
     });
 
-    this.bot.on('polling_error', (error: Error) => {
-      logger.error('Telegram polling error', { error: error.message });
+    this.bot.catch((error) => {
+      const message = error instanceof Error ? error.message : String(error);
+      logger.error('Telegram bot error', { error: message });
     });
 
     logger.info('Bot handlers initialized');
@@ -134,7 +152,7 @@ export class BotHandler {
     try {
       await this.db.createUser(userId, username || null);
 
-      await this.bot.sendMessage(
+      await this.sendMessage(
         chatId,
         '👋 Привет! Я помогу отслеживать новые объявления на Kufar, Onliner и av.by.\n\n' +
         'Используйте кнопки снизу для управления ссылками.',
@@ -144,7 +162,7 @@ export class BotHandler {
       logger.info('User started bot', { userId, username });
     } catch (error: any) {
       logger.error('Failed to handle /start', { userId, error: error.message });
-      await this.bot.sendMessage(chatId, '❌ Произошла ошибка. Попробуйте позже.');
+      await this.sendMessage(chatId, '❌ Произошла ошибка. Попробуйте позже.');
     }
   }
 
@@ -152,19 +170,19 @@ export class BotHandler {
     try {
       const user = await this.db.getUser(userId);
       if (!user) {
-        await this.bot.sendMessage(chatId, '❌ Пользователь не найден. Отправьте /start');
+        await this.sendMessage(chatId, '❌ Пользователь не найден. Отправьте /start');
         return;
       }
 
       const linksCount = await this.db.getUserLinksCount(user.id);
       if (linksCount >= 10) {
-        await this.bot.sendMessage(chatId, '⚠️ Достигнут лимит в 10 ссылок. Удалите старые ссылки.');
+        await this.sendMessage(chatId, '⚠️ Достигнут лимит в 10 ссылок. Удалите старые ссылки.');
         return;
       }
 
       this.userStates.set(userId, 'awaiting_url');
 
-      await this.bot.sendMessage(
+      await this.sendMessage(
         chatId,
         '📎 Отправьте ссылку на страницу поиска с фильтрами:\n\n' +
         '• Kufar.by - страница категории с фильтрами\n' +
@@ -175,7 +193,7 @@ export class BotHandler {
       );
     } catch (error: any) {
       logger.error('Failed to handle add link button', { userId, error: error.message });
-      await this.bot.sendMessage(chatId, '❌ Произошла ошибка.');
+      await this.sendMessage(chatId, '❌ Произошла ошибка.');
     }
   }
 
@@ -192,13 +210,13 @@ export class BotHandler {
           resize_keyboard: true,
           persistent: true,
         };
-        await this.bot.sendMessage(chatId, '❌ Отменено.', { reply_markup: keyboard });
+        await this.sendMessage(chatId, '❌ Отменено.', { reply_markup: keyboard });
         return;
       }
 
       const assessment = LinkAcceptance.assess(url);
       if (!assessment.ok || !assessment.platform) {
-        await this.bot.sendMessage(
+        await this.sendMessage(
           chatId,
           `❌ ${assessment.reason || 'Некорректная ссылка'}\n\n` +
           'Поддерживаются страницы поиска:\n' +
@@ -213,7 +231,7 @@ export class BotHandler {
 
       const user = await this.db.getUser(userId);
       if (!user) {
-        await this.bot.sendMessage(chatId, '❌ Пользователь не найден. Отправьте /start');
+        await this.sendMessage(chatId, '❌ Пользователь не найден. Отправьте /start');
         return;
       }
 
@@ -221,16 +239,16 @@ export class BotHandler {
       const existingLinks = await this.db.getUserLinks(user.id);
       const isDuplicate = existingLinks.some(link => link.url === url);
       if (isDuplicate) {
-        await this.bot.sendMessage(chatId, '⚠️ Эта ссылка уже добавлена!');
+        await this.sendMessage(chatId, '⚠️ Эта ссылка уже добавлена!');
         return;
       }
 
       // Test parsing before adding link
-      await this.bot.sendMessage(chatId, '⏳ Проверяю ссылку...');
+      await this.sendMessage(chatId, '⏳ Проверяю ссылку...');
 
       const parser = ParserFactory.getParser(assessment.platform);
       if (!parser) {
-        await this.bot.sendMessage(chatId, '❌ Парсер не найден.');
+        await this.sendMessage(chatId, '❌ Парсер не найден.');
         return;
       }
       let testAds: Ad[] = [];
@@ -238,7 +256,7 @@ export class BotHandler {
         testAds = await parser.parseUrl(url);
 
         if (testAds.length === 0) {
-          await this.bot.sendMessage(
+          await this.sendMessage(
             chatId,
             '❌ По этой ссылке не найдено объявлений.\n\n' +
             'Возможные причины:\n' +
@@ -251,7 +269,7 @@ export class BotHandler {
         }
       } catch (error: any) {
         logger.error('Failed to test parse link', { userId, url, error: error.message });
-        await this.bot.sendMessage(chatId, mapError(error));
+        await this.sendMessage(chatId, mapError(error));
         return;
       }
 
@@ -272,7 +290,7 @@ export class BotHandler {
         persistent: true,
       };
 
-      await this.bot.sendMessage(
+      await this.sendMessage(
         chatId,
         `✅ Ссылка добавлена и работает!\n\n${platformEmoji[assessment.platform]} ${assessment.platform.toUpperCase()}\n${url}\n\n` +
         `Найдено объявлений: ${testAds.length}\n\n` +
@@ -282,7 +300,7 @@ export class BotHandler {
 
       // Show last 5 ads as preview (from oldest to newest)
       const previewAds = NewAdSelector.pick(testAds, 5).reverse();
-      await this.bot.sendMessage(chatId, `📋 Последние ${previewAds.length} объявлений:`);
+      await this.sendMessage(chatId, `📋 Последние ${previewAds.length} объявлений:`);
 
       const formattedAds = await Promise.all(previewAds.map(ad => this.adPresenter.format(ad)));
       for (const formatted of formattedAds) {
@@ -292,7 +310,7 @@ export class BotHandler {
       logger.info('Link added', { userId, platform: assessment.platform, url, adsFound: testAds.length });
     } catch (error: any) {
       logger.error('Failed to add link', { userId, url, error: error.message, stack: error.stack });
-      await this.bot.sendMessage(chatId, mapError(error));
+      await this.sendMessage(chatId, mapError(error));
     }
   }
 
@@ -301,26 +319,26 @@ export class BotHandler {
       // Проверяем валидность ссылки
       const assessment = LinkAcceptance.assess(url);
       if (!assessment.ok || !assessment.platform) {
-        await this.bot.sendMessage(chatId, `❌ ${assessment.reason || 'Эта ссылка не поддерживается. Используйте ссылки на Kufar, Onliner или av.by.'}`);
+        await this.sendMessage(chatId, `❌ ${assessment.reason || 'Эта ссылка не поддерживается. Используйте ссылки на Kufar, Onliner или av.by.'}`);
         return;
       }
 
       const parser = ParserFactory.getParser(assessment.platform);
       if (!parser) {
-        await this.bot.sendMessage(chatId, '❌ Парсер не найден.');
+        await this.sendMessage(chatId, '❌ Парсер не найден.');
         return;
       }
 
       const user = await this.db.getUser(userId);
       if (!user) {
-        await this.bot.sendMessage(chatId, '❌ Пользователь не найден. Отправьте /start');
+        await this.sendMessage(chatId, '❌ Пользователь не найден. Отправьте /start');
         return;
       }
 
       // Проверяем лимит
       const linksCount = await this.db.getUserLinksCount(user.id);
       if (linksCount >= 10) {
-        await this.bot.sendMessage(chatId, '⚠️ Достигнут лимит в 10 ссылок. Удалите старые ссылки.');
+        await this.sendMessage(chatId, '⚠️ Достигнут лимит в 10 ссылок. Удалите старые ссылки.');
         return;
       }
 
@@ -328,17 +346,17 @@ export class BotHandler {
       const existingLinks = await this.db.getUserLinks(user.id);
       const isDuplicate = existingLinks.some(link => link.url === url);
       if (isDuplicate) {
-        await this.bot.sendMessage(chatId, '⚠️ Эта ссылка уже добавлена в ваш список!');
+        await this.sendMessage(chatId, '⚠️ Эта ссылка уже добавлена в ваш список!');
         return;
       }
 
-      await this.bot.sendMessage(chatId, '⏳ Проверяю ссылку...');
+      await this.sendMessage(chatId, '⏳ Проверяю ссылку...');
 
       // Парсим ссылку
       const testAds = await parser.parseUrl(url);
 
       if (testAds.length === 0) {
-        await this.bot.sendMessage(chatId, '❌ По этой ссылке не найдено объявлений.');
+        await this.sendMessage(chatId, '❌ По этой ссылке не найдено объявлений.');
         return;
       }
 
@@ -351,7 +369,7 @@ export class BotHandler {
         av: '🚗',
       };
 
-      await this.bot.sendMessage(
+      await this.sendMessage(
         chatId,
         `${platformEmoji[assessment.platform]} ${assessment.platform.toUpperCase()}\n${url}\n\n` +
         `Найдено объявлений: ${testAds.length}`
@@ -359,7 +377,7 @@ export class BotHandler {
 
       // Показываем превью - 5 самых свежих по дате (новые снизу)
       const previewAds = NewAdSelector.pick(testAds, 5).reverse();
-      await this.bot.sendMessage(chatId, `📋 5 самых свежих объявлений:`);
+      await this.sendMessage(chatId, `📋 5 самых свежих объявлений:`);
 
       const formattedAds = await Promise.all(previewAds.map(ad => this.adPresenter.format(ad)));
       for (const formatted of formattedAds) {
@@ -376,7 +394,7 @@ export class BotHandler {
         ],
       };
 
-      await this.bot.sendMessage(
+      await this.sendMessage(
         chatId,
         '❓ Хотите добавить эту ссылку для отслеживания новых объявлений?',
         { reply_markup: confirmKeyboard }
@@ -385,7 +403,7 @@ export class BotHandler {
       logger.info('Direct link preview shown', { userId, platform: assessment.platform, url, adsFound: testAds.length });
     } catch (error: any) {
       logger.error('Failed to handle direct link', { userId, url, error: error.message, stack: error.stack });
-      await this.bot.sendMessage(chatId, mapError(error));
+      await this.sendMessage(chatId, mapError(error));
     }
   }
 
@@ -393,20 +411,20 @@ export class BotHandler {
     try {
       const url = this.pendingLinks.get(userId);
       if (!url) {
-        await this.bot.sendMessage(chatId, '❌ Ссылка не найдена. Попробуйте отправить её снова.');
+        await this.sendMessage(chatId, '❌ Ссылка не найдена. Попробуйте отправить её снова.');
         return;
       }
 
       const assessment = LinkAcceptance.assess(url);
       if (!assessment.ok || !assessment.platform) {
-        await this.bot.sendMessage(chatId, '❌ Ошибка валидации ссылки.');
+        await this.sendMessage(chatId, '❌ Ошибка валидации ссылки.');
         this.pendingLinks.delete(userId);
         return;
       }
 
       const user = await this.db.getUser(userId);
       if (!user) {
-        await this.bot.sendMessage(chatId, '❌ Пользователь не найден.');
+        await this.sendMessage(chatId, '❌ Пользователь не найден.');
         this.pendingLinks.delete(userId);
         return;
       }
@@ -415,7 +433,7 @@ export class BotHandler {
       await this.db.createLink(user.id, url, assessment.platform);
       this.pendingLinks.delete(userId);
 
-      await this.bot.sendMessage(
+      await this.sendMessage(
         chatId,
         '✅ Ссылка добавлена! Вы будете получать уведомления о новых объявлениях.',
         { reply_markup: this.getMainKeyboard() }
@@ -424,7 +442,7 @@ export class BotHandler {
       logger.info('Link confirmed and added', { userId, platform: assessment.platform, url });
     } catch (error: any) {
       logger.error('Failed to confirm add link', { userId, error: error.message });
-      await this.bot.sendMessage(chatId, '❌ Не удалось добавить ссылку.');
+      await this.sendMessage(chatId, '❌ Не удалось добавить ссылку.');
       this.pendingLinks.delete(userId);
     }
   }
@@ -432,7 +450,7 @@ export class BotHandler {
   async handleCancelAddLink(chatId: number, userId: number): Promise<void> {
     try {
       this.pendingLinks.delete(userId);
-      await this.bot.sendMessage(
+      await this.sendMessage(
         chatId,
         '❌ Добавление ссылки отменено.',
         { reply_markup: this.getMainKeyboard() }
@@ -446,7 +464,7 @@ export class BotHandler {
     try {
       const user = await this.db.getUser(userId);
       if (!user) {
-        await this.bot.sendMessage(chatId, '❌ Пользователь не найден. Отправьте /start');
+        await this.sendMessage(chatId, '❌ Пользователь не найден. Отправьте /start');
         return;
       }
 
@@ -456,7 +474,7 @@ export class BotHandler {
         const keyboard = {
           inline_keyboard: [[{ text: '➕ Добавить ссылку', callback_data: 'add_link' }]],
         };
-        await this.bot.sendMessage(chatId, '📋 У вас пока нет ссылок.', { reply_markup: keyboard });
+        await this.sendMessage(chatId, '📋 У вас пока нет ссылок.', { reply_markup: keyboard });
         return;
       }
 
@@ -482,7 +500,7 @@ export class BotHandler {
           ],
         };
 
-        await this.bot.sendMessage(
+        await this.sendMessage(
           chatId,
           `${platformEmoji[link.platform as Platform]} ${link.platform.toUpperCase()}\n\n` +
           `${link.url}\n\n` +
@@ -492,18 +510,18 @@ export class BotHandler {
       }
     } catch (error: any) {
       logger.error('Failed to show links', { userId, error: error.message });
-      await this.bot.sendMessage(chatId, '❌ Не удалось загрузить ссылки.');
+      await this.sendMessage(chatId, '❌ Не удалось загрузить ссылки.');
     }
   }
 
   async handleDeleteLink(chatId: number, linkId: number): Promise<void> {
     try {
       await this.db.deleteLink(linkId);
-      await this.bot.sendMessage(chatId, '✅ Ссылка удалена.');
+      await this.sendMessage(chatId, '✅ Ссылка удалена.');
       logger.info('Link deleted', { linkId });
     } catch (error: any) {
       logger.error('Failed to delete link', { linkId, error: error.message });
-      await this.bot.sendMessage(chatId, '❌ Не удалось удалить ссылку.');
+      await this.sendMessage(chatId, '❌ Не удалось удалить ссылку.');
     }
   }
 
@@ -511,14 +529,14 @@ export class BotHandler {
     try {
       const user = await this.db.getUser(userId);
       if (!user) {
-        await this.bot.sendMessage(chatId, '❌ Пользователь не найден.');
+        await this.sendMessage(chatId, '❌ Пользователь не найден.');
         return;
       }
 
       const links = await this.db.getUserLinks(user.id);
 
       if (links.length === 0) {
-        await this.bot.sendMessage(chatId, '📋 У вас нет ссылок для удаления.');
+        await this.sendMessage(chatId, '📋 У вас нет ссылок для удаления.');
         return;
       }
 
@@ -532,14 +550,14 @@ export class BotHandler {
         ],
       };
 
-      await this.bot.sendMessage(
+      await this.sendMessage(
         chatId,
         `⚠️ Вы уверены, что хотите удалить все ${links.length} ссылок?\n\nЭто действие нельзя отменить!`,
         { reply_markup: confirmKeyboard }
       );
     } catch (error: any) {
       logger.error('Failed to handle delete all links', { userId, error: error.message });
-      await this.bot.sendMessage(chatId, '❌ Произошла ошибка.');
+      await this.sendMessage(chatId, '❌ Произошла ошибка.');
     }
   }
 
@@ -547,7 +565,7 @@ export class BotHandler {
     try {
       const user = await this.db.getUser(userId);
       if (!user) {
-        await this.bot.sendMessage(chatId, '❌ Пользователь не найден.');
+        await this.sendMessage(chatId, '❌ Пользователь не найден.');
         return;
       }
 
@@ -557,7 +575,7 @@ export class BotHandler {
         await this.db.deleteLink(link.id);
       }
 
-      await this.bot.sendMessage(
+      await this.sendMessage(
         chatId,
         `✅ Удалено ${links.length} ссылок.`,
         { reply_markup: this.getMainKeyboard() }
@@ -566,13 +584,13 @@ export class BotHandler {
       logger.info('All links deleted', { userId, count: links.length });
     } catch (error: any) {
       logger.error('Failed to delete all links', { userId, error: error.message });
-      await this.bot.sendMessage(chatId, '❌ Не удалось удалить ссылки.');
+      await this.sendMessage(chatId, '❌ Не удалось удалить ссылки.');
     }
   }
 
   async handleCancelDeleteAll(chatId: number): Promise<void> {
     try {
-      await this.bot.sendMessage(
+      await this.sendMessage(
         chatId,
         '❌ Удаление отменено.',
         { reply_markup: this.getMainKeyboard() }
@@ -586,15 +604,15 @@ export class BotHandler {
     try {
       const link = await this.db.getLink(linkId);
       if (!link) {
-        await this.bot.sendMessage(chatId, '❌ Ссылка не найдена.');
+        await this.sendMessage(chatId, '❌ Ссылка не найдена.');
         return;
       }
 
-      await this.bot.sendMessage(chatId, '⏳ Проверяю ссылку...');
+      await this.sendMessage(chatId, '⏳ Проверяю ссылку...');
 
       const parser = ParserFactory.getParser(link.platform as Platform);
       if (!parser) {
-        await this.bot.sendMessage(chatId, '❌ Парсер не найден.');
+        await this.sendMessage(chatId, '❌ Парсер не найден.');
         return;
       }
 
@@ -603,7 +621,7 @@ export class BotHandler {
       // Превью - 5 самых свежих (новые снизу)
       const previewAds = NewAdSelector.pick(ads, 5).reverse();
 
-      await this.bot.sendMessage(chatId, `📋 Найдено ${ads.length} объявлений. Показываю 5 самых свежих:`);
+      await this.sendMessage(chatId, `📋 Найдено ${ads.length} объявлений. Показываю 5 самых свежих:`);
 
       const formattedAds = await Promise.all(previewAds.map(ad => this.adPresenter.format(ad)));
       for (const formatted of formattedAds) {
@@ -613,7 +631,7 @@ export class BotHandler {
       logger.info('Link checked', { linkId, adsFound: ads.length });
     } catch (error: any) {
       logger.error('Failed to check link', { linkId, error: error.message, stack: error.stack });
-      await this.bot.sendMessage(chatId, mapError(error));
+      await this.sendMessage(chatId, mapError(error));
     }
   }
 
@@ -624,7 +642,7 @@ export class BotHandler {
       await this.telegramSender.send(telegramId, withHeader);
       return true;
     } catch (error: any) {
-      if (error.response?.statusCode === 403) {
+      if (error?.errorCode === 403 || error?.response?.statusCode === 403) {
         logger.warn('User blocked bot', { telegramId });
       } else {
         logger.error('Failed to send notification', {
@@ -637,8 +655,12 @@ export class BotHandler {
     }
   }
 
+  async start(): Promise<void> {
+    await this.bot.startPolling();
+  }
+
   stop(): void {
-    this.bot.stopPolling();
+    this.bot.stop();
     logger.info('Bot stopped');
   }
 }
